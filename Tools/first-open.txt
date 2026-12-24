@@ -1,0 +1,13 @@
+HOW TO OPEN HOLDFAST
+
+1. Drag Holdfast onto the Applications folder next to it.
+2. Open Holdfast from Applications. macOS will say it cannot check the app. Click Done.
+3. Open System Settings > Privacy & Security and scroll down to Security.
+4. Next to the Holdfast message click Open Anyway, then enter your Mac password.
+
+You only do this once. The button is there for about an hour after step 2.
+
+macOS shows this because Holdfast has not been through Apple's paid check for
+developers. Only do it if you got Holdfast from github.com/em-azhar/holdfast.
+
+After that a setup guide opens by itself.

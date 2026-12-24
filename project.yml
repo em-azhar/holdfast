@@ -1,0 +1,63 @@
+name: Holdfast
+options:
+  bundleIdPrefix: com.personal
+  deploymentTarget:
+    macOS: "14.0"
+configFiles:
+  Debug: Config/Signing.xcconfig
+  Release: Config/Signing.xcconfig
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    MARKETING_VERSION: "1.0"
+    CURRENT_PROJECT_VERSION: "1"
+targets:
+  Holdfast:
+    type: application
+    platform: macOS
+    sources: [Holdfast]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.personal.holdfast
+        ENABLE_HARDENED_RUNTIME: YES
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        CODE_SIGN_ENTITLEMENTS: Holdfast/Holdfast.entitlements
+        COMBINE_HIDPI_IMAGES: YES
+      configs:
+        Release:
+          # Leaves out get-task-allow, which would let other programs attach to the app.
+          CODE_SIGN_INJECT_BASE_ENTITLEMENTS: NO
+    info:
+      path: Holdfast/Info.plist
+      properties:
+        CFBundleDisplayName: Holdfast
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        LSUIElement: true
+        LSMinimumSystemVersion: "14.0"
+        LSApplicationCategoryType: public.app-category.utilities
+        NSAppleEventsUsageDescription: Holdfast moves the position in the song when you slide the track slider in Music or Spotify.
+        UTExportedTypeDeclarations:
+          - UTTypeIdentifier: com.personal.holdfast.layout
+            UTTypeDescription: Holdfast layout
+            UTTypeConformsTo: [public.json]
+            UTTypeTagSpecification:
+              public.filename-extension: [holdfast]
+  HoldfastTests:
+    type: bundle.unit-test
+    platform: macOS
+    sources: [HoldfastTests]
+    dependencies:
+      - target: Holdfast
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.personal.holdfast.tests
+        GENERATE_INFOPLIST_FILE: YES
+schemes:
+  Holdfast:
+    build:
+      targets:
+        Holdfast: all
+        HoldfastTests: [test]
+    test:
+      targets: [HoldfastTests]

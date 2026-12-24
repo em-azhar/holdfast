@@ -1,0 +1,13 @@
+# Built output
+build/
+dist/
+renders/
+
+# Made from project.yml by xcodegen
+*.xcodeproj/
+
+# Your own signing details
+Config/Local.xcconfig
+
+.DS_Store
+xcuserdata/
