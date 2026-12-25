@@ -97,10 +97,14 @@ final class PadEngine {
         var since: Double
         var travel = 0.0
         var wasDownBeforeHold = false
+        /// Stayed in one place for a while, like a resting thumb.
+        var settled = false
     }
 
     // Distances in millimetres, times in seconds.
     static let sliderSlop = 1.5
+    /// A thumb likes to rest along the bottom, and it drifts. It has to mean it before the bottom edge answers.
+    static let settledSlop = 4.0
     static let strokeSlop = 3.0
     static let minStroke = 14.0
     static let fineDistance = 25.0
@@ -206,6 +210,7 @@ final class PadEngine {
             if var t = tracks[c.id] {
                 t.travel = max(t.travel, c.at.distance(to: t.start))
                 t.last = c.at
+                if t.travel < 1, t.wasDownBeforeHold || time - t.since > 0.3 { t.settled = true }
                 tracks[c.id] = t
             } else {
                 tracks[c.id] = Track(start: c.at, last: c.at, since: time,
@@ -222,7 +227,8 @@ final class PadEngine {
     private func isParked(_ id: Int, time: Double) -> Bool {
         guard let t = tracks[id] else { return false }
         let parked = t.wasDownBeforeHold || time - t.since > 0.3
-        return parked && t.travel < 2.0 && t.start.y < map.size.height * 0.25
+        // Once it has settled it may drift a little and is still a resting thumb.
+        return parked && t.travel < (t.settled ? Self.settledSlop : 2.0) && t.start.y < map.size.height * 0.25
     }
 
     private func start(_ c: Contact) {
@@ -257,7 +263,8 @@ final class PadEngine {
 
         case .pending(.edge(let e)):
             let along = abs(e == .bottom ? dx : dy), across = abs(e == .bottom ? dy : dx)
-            if along >= Self.sliderSlop, along >= across {
+            let slop = e == .bottom && tracks[c.id]?.settled == true ? Self.settledSlop : Self.sliderSlop
+            if along >= slop, along >= across {
                 phase = .slider(e)
                 emit(.sliderBegan(e))
             } else if across >= 4 {

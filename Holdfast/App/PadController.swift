@@ -22,8 +22,9 @@ final class PadController: ObservableObject {
     @Published private(set) var current: Layout
     @Published private(set) var permitted = false
     @Published private(set) var padFound = true
-    /// Live fingers, for the setup guide and the editor.
-    @Published private(set) var fingers: [Contact] = []
+    /// Live fingers and live ink. Not published from here, or every view would redraw with each frame.
+    let feed = FingerFeed()
+    let ink = LiveInk()
     @Published private(set) var padSize = PadSize.standard
     @Published private(set) var isHeld = false
     /// What has been tried so far, for the setup guide.
@@ -32,8 +33,8 @@ final class PadController: ObservableObject {
     enum TryStep: Hashable { case slide, tap, draw }
 
     /// While a shape is being taught, drawings go here instead of running anything.
-    var teaching: (([Pt]) -> Void)? { didSet { refreshMap() } }
-    var showFingers = false { didSet { updateWanted() } }
+    var teaching: (([Pt]) -> Void)? { didSet { ink.points = []; refreshMap() } }
+    var showFingers = false { didSet { if !showFingers { feed.show([]) }; updateWanted() } }
 
     init(store: Store, keys: KeySink = KeyPoster()) {
         self.store = store
@@ -135,8 +136,8 @@ final class PadController: ObservableObject {
         }
     }
 
-    private func frame(_ device: UInt64, _ contacts: [Contact], _ time: Double) {
-        if showFingers { fingers = contacts }
+    func frame(_ device: UInt64, _ contacts: [Contact], _ time: Double) {
+        if showFingers { feed.show(contacts) }
         hold.catchMissedRelease()
         guard isHeld else { return }
         if device != activeDevice {
@@ -193,6 +194,14 @@ final class PadController: ObservableObject {
             tried.insert(.tap)
             perform(current.buttons[i].action)
 
+        // While teaching, the line shows on the board in the window instead of the indicator.
+        case .strokeBegan(let path) where teaching != nil:
+            ink.points = path
+        case .strokePoint(let p) where teaching != nil:
+            ink.points.append(p)
+        case .strokeCancelled where teaching != nil:
+            ink.points = []
+
         case .strokeBegan(let path):
             hud.stroke(path, size: engine.map.size)
         case .strokePoint(let p):
@@ -206,12 +215,12 @@ final class PadController: ObservableObject {
 
     private func strokeEnded(_ path: [Pt]) {
         if let teaching {
-            hud.fadeOut(after: 0.2)
+            ink.points = []
             Haptics.shared.play(.confirm, device: activeDevice)
             return teaching(path)
         }
         let shapes = store.shapes(for: current)
-        switch ShapeRecognizer.recognize(path, among: shapes.map { ($0.id, $0.samples) }) {
+        switch ShapeRecognizer.recognize(path, among: shapes.map(\.known)) {
         case .match(let m):
             guard let shape = shapes.first(where: { $0.id == m.id }) else { return }
             Haptics.shared.play(.confirm, device: activeDevice)

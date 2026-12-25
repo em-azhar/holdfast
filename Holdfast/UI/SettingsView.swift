@@ -24,6 +24,7 @@ enum SettingsTab: String, CaseIterable, Hashable {
 struct SettingsView: View {
     @ObservedObject var pad: PadController
     @ObservedObject var store: Store
+    @ObservedObject var updates: UpdateChecker
     var openGuide: () -> Void
     @State var tab: SettingsTab = .layouts
 
@@ -38,7 +39,7 @@ struct SettingsView: View {
                     case .layouts: LayoutsView(pad: pad, store: store)
                     case .feel: page { FeelPage(settings: $store.settings) }
                     case .screen: page { ScreenPage(settings: $store.settings) }
-                    case .app: page { AppPage(pad: pad, store: store, openGuide: openGuide) }
+                    case .app: page { AppPage(pad: pad, store: store, updates: updates, openGuide: openGuide) }
                     }
                 }.frame(maxWidth: .infinity, maxHeight: .infinity)
             }
@@ -185,6 +186,7 @@ struct ScreenPage: View {
 struct AppPage: View {
     @ObservedObject var pad: PadController
     @ObservedObject var store: Store
+    @ObservedObject var updates: UpdateChecker
     var openGuide: () -> Void
     @State private var login = SMAppService.mainApp.status == .enabled
     @State private var loginProblem: String?
@@ -202,13 +204,33 @@ struct AppPage: View {
             }
         }
         Card {
+            Row("Look for new versions", note: "Asks GitHub once a day. It only tells you, it never installs anything.") {
+                Toggle("Look for new versions", isOn: $store.settings.checkUpdates).labelsHidden().toggleStyle(.switch)
+            }
+            Row("Holdfast \(updates.version)", note: updateNote) {
+                if case .newer(_, let page) = updates.state {
+                    Button("See what is new") { NSWorkspace.shared.open(page) }
+                } else {
+                    Button("Check now") { Task { await updates.check() } }.disabled(updates.state == .checking)
+                }
+            }
+        }
+        Card {
             Text("Private by design").font(.bench(13, .semibold)).foregroundStyle(Theme.text)
-            Text("Holdfast never goes online. Finger positions are used the moment they happen and then forgotten. Your layouts and shapes are in one file on this Mac.")
+            Text("Finger positions are used the moment they happen and then forgotten. Your layouts and shapes are in one file on this Mac. The only thing Holdfast does online is look for new versions. GitHub then sees your internet address, like any website you open, and nothing about you or what you do.")
                 .font(.bench(12)).foregroundStyle(Theme.quiet).fixedSize(horizontal: false, vertical: true)
             Button("Show that file") { store.save(); NSWorkspace.shared.activateFileViewerSelecting([store.url]) }
         }
-        Text("Holdfast \(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "")")
-            .font(.bench(11)).foregroundStyle(Theme.quiet)
+    }
+
+    private var updateNote: String {
+        switch updates.state {
+        case .idle: return "This is the version you have."
+        case .checking: return "Checking…"
+        case .current: return "You have the newest version."
+        case .newer(let v, _): return "Version \(v) is out."
+        case .failed: return "Could not reach GitHub. Try again later."
+        }
     }
 
     private func setLogin(_ on: Bool) {

@@ -203,7 +203,7 @@ private struct LiveContent: View {
     var body: some View {
         switch model.live {
         case .nothing: EmptyView()
-        case .slider(_, let slot, let reading, let fine): SliderReadout(slot: slot, reading: reading, fine: fine)
+        case .slider(let edge, let slot, let reading, let fine): SliderReadout(edge: edge, slot: slot, reading: reading, fine: fine)
         case .button(let i, let pressed):
             if let l = model.layout { KeycapRow(layout: l, active: i, pressed: pressed).frame(width: 400, height: 52) }
         case .ink(let p): Ink(points: p, size: model.size, color: Theme.paper)
@@ -243,7 +243,27 @@ struct Ink: View {
     }
 }
 
+/// Two small arrows. The one for the way you are going is lit.
+struct WayMark: View {
+    var going: Int
+    var edge: Edge
+    var body: some View {
+        let flat = edge == .bottom
+        let parts = [(flat ? "arrowtriangle.left.fill" : "arrowtriangle.up.fill", flat ? -1 : 1),
+                     (flat ? "arrowtriangle.right.fill" : "arrowtriangle.down.fill", flat ? 1 : -1)]
+        let stack = flat ? AnyLayout(HStackLayout(spacing: 5)) : AnyLayout(VStackLayout(spacing: 3))
+        stack {
+            ForEach(parts, id: \.0) { name, way in
+                Image(systemName: name).font(.system(size: 10, weight: .bold))
+                    .foregroundStyle(going == way ? Theme.amber : Theme.paper.opacity(0.25))
+            }
+        }
+        .accessibilityHidden(true)
+    }
+}
+
 struct SliderReadout: View {
+    var edge: Edge = .right
     var slot: SliderSlot
     var reading: SliderReading
     var fine: Bool
@@ -267,14 +287,15 @@ struct SliderReadout: View {
                     .foregroundStyle(Theme.paper.opacity(0.65))
                 }
             }
-        case .steps(let n, let caption):
+        case .steps(let n, let caption, let going):
             HStack(spacing: 14) {
                 Image(systemName: slot.kind.symbol).font(.system(size: 20, weight: .medium)).foregroundStyle(Theme.amber)
                 Text(caption).font(.bench(16, .semibold)).foregroundStyle(Theme.paper)
-                if n != 0, slot.kind != .track {
+                if n != 0, slot.kind != .track, slot.kind != .custom {
                     Text(n > 0 ? "+\(n)" : "−\(-n)").font(.bench(16, .medium)).monospacedDigit()
                         .foregroundStyle(Theme.paper.opacity(0.6))
                 }
+                WayMark(going: going, edge: edge)
             }
         case .apps(let apps, let selected):
             VStack(spacing: 8) {
@@ -393,6 +414,12 @@ struct WholePad: View {
                 InkPath(points: ink.0, size: size)
                     .stroke(ink.1, style: StrokeStyle(lineWidth: 4, lineCap: .round, lineJoin: .round))
             }
+            // Above the line, on its own patch, so a big drawing never runs through the words.
+            if let verdict {
+                Text(verdict.0).font(.bench(13, .semibold)).foregroundStyle(verdict.1)
+                    .padding(.horizontal, 10).padding(.vertical, 4).background(Theme.ink, in: Capsule())
+                    .frame(maxHeight: .infinity, alignment: .bottom).padding(.bottom, layout.bottom.on ? 31 : 10)
+            }
         }
         .frame(width: width, height: height)
     }
@@ -404,6 +431,14 @@ struct WholePad: View {
         case .ink(let p): return (p, Theme.paper)
         case .matched(_, _, _, let p): return (p, Theme.amber)
         case .unknown(let p): return (p, Theme.paper.opacity(0.3))
+        default: return nil
+        }
+    }
+
+    private var verdict: (String, Color)? {
+        switch live {
+        case .matched(_, let action, _, _): return (action, Theme.amber)
+        case .unknown: return ("Not one I know", Theme.paper.opacity(0.6))
         default: return nil
         }
     }
@@ -431,16 +466,18 @@ struct WholePad: View {
             Image(systemName: layout.bottom.kind.symbol).font(.system(size: 10, weight: .semibold))
                 .foregroundStyle(reading(.bottom) == nil ? Theme.paper.opacity(0.6) : Theme.amber)
             Ruler(level: 0).frame(height: 10).opacity(0.7)
-        }
+        }.frame(height: 13)
     }
 
     @ViewBuilder private var middle: some View {
         switch live {
-        case .matched(_, let action, _, _): caption(action, Theme.amber)
-        case .unknown: caption("Not one I know", Theme.paper.opacity(0.6))
         case .permission: caption("Needs the macOS permission", Theme.amber)
         case .slider(_, let slot, .level(let v), _): caption("\(slot.kind.title) \(Int((v * 100).rounded()))", Theme.paper)
-        case .slider(_, _, .steps(_, let c), _): caption(c, Theme.paper)
+        case .slider(let e, _, .steps(_, let c, let going), _):
+            HStack(spacing: 9) {
+                Text(c).font(.bench(13, .semibold)).foregroundStyle(Theme.paper)
+                WayMark(going: going, edge: e)
+            }.frame(maxHeight: .infinity, alignment: .bottom).padding(.bottom, 4)
         default: Color.clear
         }
     }

@@ -27,7 +27,7 @@
 	<key>LSUIElement</key>
 	<true/>
 	<key>NSAppleEventsUsageDescription</key>
-	<string>Holdfast moves the position in the song when you slide the track slider in Music or Spotify.</string>
+	<string>Holdfast moves the place in the song or video when you slide the skip slider in Music, Spotify, TV or QuickTime Player.</string>
 	<key>UTExportedTypeDeclarations</key>
 	<array>
 		<dict>

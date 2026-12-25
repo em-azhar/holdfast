@@ -190,6 +190,31 @@ final class EngineTests: XCTestCase {
         XCTAssertTrue(r.has(.sliderBegan(.left)))
     }
 
+    func testRestingThumbOnTheBottomEdge() {
+        var m = ZoneMap(); m.bottom = true
+        // Parked before the key goes down, and it drifts a little while waiting.
+        let r = Rig(m); r.hold(touching: [9])
+        for i in 0..<60 { r.frame((9, 60 + Double(i) * 0.05, 5)) }
+        XCTAssertEqual(r.slid, 0, "a drifting thumb skips nothing")
+        for i in 0..<20 { r.frame((9, 63, 5), (1, 120, 20 + Double(i))) }
+        XCTAssertEqual(r.engine.phase, .slider(.right), "and the other hand still works")
+
+        // Put down after the key and left there.
+        let q = Rig(m); q.hold()
+        for i in 0..<100 { q.frame((9, 60 + (i > 50 ? Double(i - 50) * 0.06 : 0), 5)) }
+        XCTAssertEqual(q.slid, 0)
+
+        // A real slide, also after a pause, still answers.
+        let s = Rig(m); s.hold()
+        for _ in 0..<60 { s.frame((1, 40, 5)) }
+        s.drag([(40, 5), (80, 5)]); s.lift()
+        XCTAssertTrue(s.has(.sliderBegan(.bottom)))
+        XCTAssertGreaterThan(s.slid, 30)
+        let f = Rig(m); f.hold()
+        f.drag([(40, 5), (43, 5)]); f.lift()
+        XCTAssertTrue(f.has(.sliderBegan(.bottom)), "a quick one answers right away")
+    }
+
     func testFingerParkedOnButtonsBeforeTheKeyDoesNothing() {
         let r = Rig(); r.hold(touching: [1])
         r.frame((1, 60, 70)); r.lift()

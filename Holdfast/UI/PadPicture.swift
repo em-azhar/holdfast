@@ -12,7 +12,7 @@ struct PadPicture: View {
     var shapes: [PadShape]
     var size: PadSize
     var selected: PadPart?
-    var fingers: [Contact] = []
+    var fingers: FingerFeed?
     var select: ((PadPart) -> Void)?
 
     var body: some View {
@@ -46,11 +46,7 @@ struct PadPicture: View {
                         .frame(width: g.size.width - l - r - 12, height: map.bottomDepth * s - 6)
                         .offset(x: l + 6, y: g.size.height - map.bottomDepth * s)
                 }
-                ForEach(fingers, id: \.id) { f in
-                    Circle().fill(Theme.amber.opacity(0.85)).frame(width: 22, height: 22)
-                        .position(x: f.at.x * s, y: g.size.height - f.at.y * s)
-                        .allowsHitTesting(false)
-                }
+                if let fingers { FingerDots(feed: fingers, scale: s) }
             }
         }
         .aspectRatio(size.width / size.height, contentMode: .fit)
@@ -105,17 +101,61 @@ struct PadPicture: View {
         if !layout.shapesOn {
             Text("Shapes are off. The middle is plain trackpad.").font(.bench(11)).foregroundStyle(Theme.paper.opacity(0.6))
         } else if shapes.isEmpty {
-            Text("No shapes yet").font(.bench(11)).foregroundStyle(Theme.paper.opacity(0.6))
+            Text(layout.shapes.isEmpty ? "No shapes yet" : "Every shape is switched off").font(.bench(11)).foregroundStyle(Theme.paper.opacity(0.6))
         } else {
             HStack(spacing: 20) {
                 ForEach(shapes.prefix(4)) { s in
                     VStack(spacing: 7) {
-                        ShapeThumb(points: s.samples.first ?? [], color: Theme.paper).frame(width: 44, height: 38)
+                        ShapeThumb(points: s.samples.first ?? [], color: Theme.paper, arrow: s.oneWay).frame(width: 44, height: 38)
                         Text(s.action.short).font(.bench(10, .medium)).foregroundStyle(Theme.paper.opacity(0.7)).lineLimit(1)
                     }
                 }
                 if shapes.count > 4 { Text("+\(shapes.count - 4)").font(.bench(12, .semibold)).foregroundStyle(Theme.paper.opacity(0.7)) }
             }.padding(8)
+        }
+    }
+}
+
+/// The only part of the setup window that changes while a finger moves. Each dot is a layer that slides along,
+/// so nothing is painted again.
+private struct FingerDots: NSViewRepresentable {
+    @ObservedObject var feed: FingerFeed
+    var scale: CGFloat
+
+    func makeNSView(context: Context) -> DotsView { DotsView() }
+    func updateNSView(_ v: DotsView, context: Context) { v.show(feed.contacts, scale: scale) }
+
+    final class DotsView: NSView {
+        private var dots: [Int: CALayer] = [:]
+        override init(frame: NSRect) {
+            super.init(frame: frame)
+            wantsLayer = true
+            setAccessibilityElement(false)
+        }
+        required init?(coder: NSCoder) { nil }
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+        func show(_ contacts: [Contact], scale: CGFloat) {
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            for (id, l) in dots where !contacts.contains(where: { $0.id == id }) {
+                l.removeFromSuperlayer()
+                dots[id] = nil
+            }
+            for c in contacts {
+                let l = dots[c.id] ?? {
+                    let l = CALayer()
+                    l.bounds = CGRect(x: 0, y: 0, width: 22, height: 22)
+                    l.cornerRadius = 11
+                    l.backgroundColor = NSColor(Theme.amber).withAlphaComponent(0.85).cgColor
+                    layer?.addSublayer(l)
+                    dots[c.id] = l
+                    return l
+                }()
+                // Trackpad and layer both count upwards from the bottom left.
+                l.position = CGPoint(x: c.at.x * scale, y: c.at.y * scale)
+            }
+            CATransaction.commit()
         }
     }
 }

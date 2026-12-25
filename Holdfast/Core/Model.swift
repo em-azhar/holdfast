@@ -238,7 +238,7 @@ enum SliderKind: String, Codable, CaseIterable, Hashable {
         case .tabs: return "Switch tabs"
         case .desktops: return "Switch desktops"
         case .undoRedo: return "Undo and redo"
-        case .track: return "Place in the track"
+        case .track: return "Skip in a song or video"
         case .custom: return "Two actions of mine"
         }
     }
@@ -289,6 +289,27 @@ struct PadShape: Codable, Hashable, Identifiable {
     var name: String
     var samples: [[Pt]]
     var action: Action
+    /// Switched off means kept, but never run.
+    var on = true
+    /// Only matters for closed shapes: a loop drawn the other way round is then not this shape.
+    var oneWay = false
+
+    static let maxSamples = 8
+    var known: ShapeRecognizer.Known { .init(id: id, samples: samples, oneWay: oneWay) }
+    var isClosed: Bool { samples.contains { ShapeRecognizer.isClosed(ShapeRecognizer.clean($0)) } }
+}
+
+extension PadShape {
+    // Files written by 1.0 do not have the newer fields.
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(UUID.self, forKey: .id)
+        name = try c.decode(String.self, forKey: .name)
+        samples = try c.decode([[Pt]].self, forKey: .samples)
+        action = try c.decode(Action.self, forKey: .action)
+        on = try c.decodeIfPresent(Bool.self, forKey: .on) ?? true
+        oneWay = try c.decodeIfPresent(Bool.self, forKey: .oneWay) ?? false
+    }
 }
 
 struct Layout: Codable, Hashable, Identifiable {
@@ -369,6 +390,8 @@ struct Settings: Codable, Hashable {
     /// 1 is standard. Higher covers more with less movement.
     var speed = 1.0
     var setupDone = false
+    /// Ask GitHub once a day whether there is a newer version.
+    var checkUpdates = true
 
     init() {}
 
@@ -382,14 +405,25 @@ struct Settings: Codable, Hashable {
         haptics = try c.decodeIfPresent(HapticLevel.self, forKey: .haptics) ?? .light
         speed = try c.decodeIfPresent(Double.self, forKey: .speed) ?? 1
         setupDone = try c.decodeIfPresent(Bool.self, forKey: .setupDone) ?? false
+        checkUpdates = try c.decodeIfPresent(Bool.self, forKey: .checkUpdates) ?? true
     }
 }
 
 struct SavedState: Codable {
-    var version = 1
+    static let latest = 2
+    var version = SavedState.latest
     var settings = Settings()
     /// The first layout is always the one used everywhere.
     var layouts: [Layout] = [Starter.everywhere]
+
+    /// Brings a file from an older version up to date. Anything the user changed stays.
+    mutating func upgrade() {
+        // 1.0 shipped with the bottom edge off. Where it was never set to anything, it now skips.
+        if version < 2, !layouts.isEmpty, layouts[0].bottom == SliderSlot(on: false, kind: .track) {
+            layouts[0].bottom.on = true
+        }
+        version = Self.latest
+    }
 }
 
 // MARK: What a new user starts with
@@ -397,6 +431,7 @@ struct SavedState: Codable {
 enum Starter {
     static var everywhere: Layout {
         var l = Layout(name: "Everywhere", bundleID: nil)
+        l.bottom.on = true
         l.shapes = [
             PadShape(name: "Loop", samples: [loop(1), loop(0.7)], action: .builtIn(.missionControl)),
             PadShape(name: "Roof", samples: [roof(1), roof(0.6)], action: .builtIn(.showDesktop)),

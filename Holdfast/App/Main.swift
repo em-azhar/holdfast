@@ -14,6 +14,24 @@ enum Main {
     }
 }
 
+/// Two copies would both answer the hold key and both write the same file, for example right after an update.
+/// The one that was just opened stays.
+enum OtherCopies {
+    static func close() {
+        let me = NSRunningApplication.current
+        guard let id = me.bundleIdentifier else { return }
+        let older = NSRunningApplication.runningApplications(withBundleIdentifier: id).filter {
+            $0.processIdentifier != me.processIdentifier && ($0.launchDate ?? .distantPast) < (me.launchDate ?? Date())
+        }
+        older.forEach { $0.terminate() }
+        // It saves its settings on the way out, so wait for that before reading the file.
+        let limit = Date().addingTimeInterval(3)
+        while older.contains(where: { !$0.isTerminated }), Date() < limit {
+            RunLoop.current.run(until: Date().addingTimeInterval(0.05))
+        }
+    }
+}
+
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelegate {
     /// Unit tests load the app but must not touch the trackpad, the menu bar or the saved file.
@@ -22,6 +40,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
 
     private var store: Store!
     private var pad: PadController!
+    private var updates: UpdateChecker!
+    private var daily: Timer?
     private var item: NSStatusItem?
     private var settings: NSWindow?
     private var guide: NSWindow?
@@ -29,12 +49,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
 
     func applicationDidFinishLaunching(_ note: Notification) {
         guard !Self.testing else { return }
+        OtherCopies.close()
         store = Store()
         pad = PadController(store: store)
+        updates = UpdateChecker()
         NSApp.mainMenu = Self.mainMenu()
         makeStatusItem()
         pad.start()
         if !store.settings.setupDone { showGuide() }
+        // Looks every hour whether a day has passed, so it also works on a Mac that sleeps a lot.
+        let t = Timer(timeInterval: 3600, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.lookForUpdate() } }
+        t.tolerance = 600
+        RunLoop.main.add(t, forMode: .common)
+        daily = t
+        lookForUpdate()
+    }
+
+    /// Not before the guide is finished, because that is where people can say no.
+    private func lookForUpdate() {
+        guard store.settings.checkUpdates, store.settings.setupDone else { return }
+        Task { await updates.checkIfDue() }
     }
 
     func applicationWillTerminate(_ note: Notification) {
@@ -64,6 +98,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
 
     func menuNeedsUpdate(_ m: NSMenu) {
         m.removeAllItems()
+        if case .newer(let v, _) = updates.state {
+            add(m, "Version \(v) is out…", #selector(openUpdate))
+            m.addItem(.separator())
+        }
         if store.settings.enabled {
             let hint = m.addItem(withTitle: "Hold \(store.settings.hold.label)  ·  \(pad.current.name)", action: nil, keyEquivalent: "")
             hint.isEnabled = false
@@ -79,6 +117,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
 
     private func add(_ m: NSMenu, _ t: String, _ s: Selector, _ k: String = "") {
         m.addItem(withTitle: t, action: s, keyEquivalent: k).target = self
+    }
+
+    @objc private func openUpdate() {
+        if case .newer(_, let page) = updates.state { NSWorkspace.shared.open(page) }
     }
 
     @objc private func toggle() { store.settings.enabled.toggle() }
@@ -103,7 +145,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
 
     @objc func showSettings() {
         if settings == nil {
-            settings = window("Holdfast", SettingsView(pad: pad, store: store, openGuide: { [weak self] in self?.showGuide() }),
+            settings = window("Holdfast", SettingsView(pad: pad, store: store, updates: updates, openGuide: { [weak self] in self?.showGuide() }),
                               size: NSSize(width: 900, height: 700), resizable: true)
         }
         present(settings)

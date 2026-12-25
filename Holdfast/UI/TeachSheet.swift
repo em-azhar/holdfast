@@ -2,11 +2,11 @@ import SwiftUI
 
 struct ShapeLesson: Identifiable {
     let id = UUID()
-    /// Set when an existing shape is drawn again.
+    /// Set when the drawings of an existing shape are changed.
     var shape: PadShape?
 }
 
-/// Draw it three times, name it, pick what it does.
+/// Draw it three times, name it, pick what it does. Come back any time to add or remove single drawings.
 struct TeachSheet: View {
     @ObservedObject var pad: PadController
     @ObservedObject var store: Store
@@ -15,36 +15,47 @@ struct TeachSheet: View {
     @Environment(\.dismiss) private var dismiss
 
     @State var samples: [[Pt]] = []
-    @State private var drawing: [Pt] = []
+    @State private var needed = 3
     @State private var name = ""
     @State private var action: Action = .none
+    @State private var oneWay = false
     @State private var note: String?
 
-    private var size: PadSize { pad.padSize }
-    private var done: Bool { samples.count >= 3 }
+    private var done: Bool { samples.count >= needed }
+    private var full: Bool { samples.count >= PadShape.maxSamples }
     private var layout: Layout? { store.layouts.first { $0.id == layoutID } }
+    private var draft: PadShape { PadShape(name: name, samples: samples, action: action, oneWay: oneWay) }
+    /// Three drawings of a loop may go round different ways. Then it cannot insist on one of them.
+    private var mixedWays: Bool { !ShapeRecognizer.consistent(samples, eitherWay: false) && ShapeRecognizer.consistent(samples) }
 
     /// The existing shape this one would be mixed up with.
     private var lookalike: PadShape? {
         guard done, let layout else { return nil }
         return store.shapes(for: layout).filter { $0.id != lesson.shape?.id }
-            .first { ShapeRecognizer.tooClose(samples, $0.samples) }
+            .first { ShapeRecognizer.tooClose(draft.known, $0.known) }
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text(lesson.shape == nil ? "Teach a shape" : "Draw “\(lesson.shape!.name)” again")
+            Text(lesson.shape.map { "Drawings of “\($0.name)”" } ?? "Teach a shape")
                 .font(.bench(17, .semibold)).foregroundStyle(Theme.text)
-            Text("Hold \(store.settings.hold.label) and draw it on the trackpad with one finger, in one line. Do it three times.")
+            Text(lesson.shape == nil
+                 ? "Hold \(store.settings.hold.label) and draw it on the trackpad with one finger, in one line. Do it three times."
+                 : "Does it get missed? Hold \(store.settings.hold.label) and draw it the way your hand likes to. Each drawing here helps.")
                 .font(.bench(13)).foregroundStyle(Theme.quiet).fixedSize(horizontal: false, vertical: true)
-            board
-            HStack(spacing: 10) {
-                ForEach(0..<3, id: \.self) { i in slot(i) }
+            DrawingBoard(size: pad.padSize, ink: pad.ink, last: samples.last ?? [],
+                         hint: "Your line shows up here.\nYou can also drag here with the pointer.", done: take)
+            HStack(spacing: 6) {
+                ForEach(0..<PadShape.maxSamples, id: \.self) { slot($0) }
+            }
+            HStack {
+                Text(count).font(.bench(12)).foregroundStyle(Theme.quiet)
                 Spacer()
-                Button("Start over") { samples = []; note = nil }.disabled(samples.isEmpty)
+                Button("Start over") { samples = []; needed = 3; note = nil }.disabled(samples.isEmpty)
             }
             if let note {
                 Label(note, systemImage: "arrow.counterclockwise").font(.bench(12)).foregroundStyle(Theme.accent)
+                    .fixedSize(horizontal: false, vertical: true)
             }
             if let other = lookalike {
                 Label("This looks a lot like “\(other.name)”. The app may not tell them apart, and then neither one runs.",
@@ -54,6 +65,13 @@ struct TeachSheet: View {
             if done {
                 Row("Name") { TextField("My shape", text: $name).textFieldStyle(.roundedBorder).frame(width: 230) }
                 Row("What it does") { ActionPicker(action: $action) }
+                if draft.isClosed {
+                    Row("Only this way round", note: mixedWays ? "You drew it both ways, so both count."
+                        : "Drawn the other way it then does nothing, or it can be a shape of its own.") {
+                        Toggle("Only this way round", isOn: $oneWay).labelsHidden().toggleStyle(.switch).controlSize(.small)
+                            .disabled(mixedWays)
+                    }
+                }
             }
             HStack {
                 Spacer()
@@ -65,63 +83,53 @@ struct TeachSheet: View {
         .frame(width: 480)
         .background(Theme.ground)
         .onAppear {
-            if let s = lesson.shape { name = s.name; action = s.action }
+            if let s = lesson.shape {
+                name = s.name; action = s.action; oneWay = s.oneWay
+                samples = s.samples
+                // The shapes that come with the app start with two drawings. That is enough to keep.
+                needed = min(3, max(1, s.samples.count))
+            }
             pad.teaching = { take($0) }
         }
         .onDisappear { pad.teaching = nil }
     }
 
-    private var board: some View {
-        GeometryReader { g in
-            ZStack {
-                RoundedRectangle(cornerRadius: 12).fill(Theme.ink)
-                if let last = samples.last, drawing.isEmpty {
-                    InkPath(points: last, size: size).stroke(Theme.paper.opacity(0.35), style: .init(lineWidth: 3, lineCap: .round, lineJoin: .round))
-                }
-                InkPath(points: drawing, size: size).stroke(Theme.amber, style: .init(lineWidth: 4, lineCap: .round, lineJoin: .round))
-                if samples.isEmpty, drawing.isEmpty {
-                    Text("Your line shows up here.\nYou can also drag here with the pointer.")
-                        .font(.bench(12)).multilineTextAlignment(.center).foregroundStyle(Theme.paper.opacity(0.6))
-                }
-            }
-            .contentShape(Rectangle())
-            .gesture(DragGesture(minimumDistance: 2)
-                .onChanged { v in
-                    if drawing.isEmpty { drawing.append(mm(v.startLocation, g.size)) }
-                    drawing.append(mm(v.location, g.size))
-                }
-                .onEnded { _ in
-                    let d = drawing
-                    drawing = []
-                    take(d)
-                })
-        }
-        .aspectRatio(size.width / size.height, contentMode: .fit)
-        .accessibilityLabel("Drawing area")
-    }
-
-    private func mm(_ p: CGPoint, _ s: CGSize) -> Pt {
-        Pt(x: p.x / s.width * size.width, y: (1 - p.y / s.height) * size.height)
+    private var count: String {
+        if !done { return "\(samples.count) of \(needed)" }
+        return full ? "That is as many as fit. Remove one to draw another." : "Draw more if you like, up to \(PadShape.maxSamples)."
     }
 
     private func slot(_ i: Int) -> some View {
-        ZStack {
-            RoundedRectangle(cornerRadius: 8).fill(Theme.card)
-            RoundedRectangle(cornerRadius: 8).strokeBorder(Theme.line)
-            if samples.indices.contains(i) { ShapeThumb(points: samples[i]).padding(6) }
-            else { Text("\(i + 1)").font(.bench(14, .semibold)).foregroundStyle(Theme.quiet) }
-        }.frame(width: 62, height: 46)
+        let filled = samples.indices.contains(i)
+        return ZStack(alignment: .topTrailing) {
+            RoundedRectangle(cornerRadius: 7).fill(filled ? Theme.card : .clear)
+            RoundedRectangle(cornerRadius: 7)
+                .strokeBorder(Theme.line, style: StrokeStyle(lineWidth: 1, dash: filled || i < needed ? [] : [3, 3]))
+            if filled {
+                ShapeThumb(points: samples[i], width: 2, arrow: oneWay && !mixedWays).padding(4)
+                Button { samples.remove(at: i); note = nil } label: {
+                    Image(systemName: "xmark.circle.fill").font(.system(size: 12)).foregroundStyle(Theme.quiet, Theme.ground)
+                }
+                .buttonStyle(.plain).offset(x: 5, y: -5)
+                .accessibilityLabel("Remove drawing \(i + 1)")
+            } else if i < needed {
+                Text("\(i + 1)").font(.bench(13, .semibold)).foregroundStyle(Theme.quiet)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+        }.frame(width: 49, height: 38)
     }
 
     private func take(_ stroke: [Pt]) {
-        guard !done else { return }
+        guard !full else { return }
         guard ShapeRecognizer.length(stroke) >= PadEngine.minStroke else {
             note = "That was very short. Draw it a bit bigger."
             return
         }
-        if ShapeRecognizer.consistent(samples + [stroke]) {
+        if ShapeRecognizer.fits(stroke, with: samples, eitherWay: !oneWay) {
             samples.append(stroke)
             note = nil
+        } else if oneWay, ShapeRecognizer.fits(stroke, with: samples) {
+            note = "That one went the other way round."
         } else {
             note = "That one came out different from the others. Try it again."
         }
@@ -130,12 +138,14 @@ struct TeachSheet: View {
     private func save() {
         guard let i = store.layouts.firstIndex(where: { $0.id == layoutID }) else { return dismiss() }
         let title = name.trimmingCharacters(in: .whitespaces).isEmpty ? "Shape \(store.layouts[i].shapes.count + 1)" : name
+        let way = oneWay && draft.isClosed && !mixedWays
         if let old = lesson.shape, let j = store.layouts[i].shapes.firstIndex(where: { $0.id == old.id }) {
             store.layouts[i].shapes[j].samples = samples
             store.layouts[i].shapes[j].name = title
             store.layouts[i].shapes[j].action = action
+            store.layouts[i].shapes[j].oneWay = way
         } else {
-            store.layouts[i].shapes.append(PadShape(name: title, samples: samples, action: action))
+            store.layouts[i].shapes.append(PadShape(name: title, samples: samples, action: action, oneWay: way))
         }
         dismiss()
     }

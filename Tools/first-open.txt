@@ -5,7 +5,8 @@ HOW TO OPEN HOLDFAST
 3. Open System Settings > Privacy & Security and scroll down to Security.
 4. Next to the Holdfast message click Open Anyway, then enter your Mac password.
 
-You only do this once. The button is there for about an hour after step 2.
+You do this once for each version you download. The button is there for about an
+hour after step 2.
 
 macOS shows this because Holdfast has not been through Apple's paid check for
 developers. Only do it if you got Holdfast from github.com/em-azhar/holdfast.

@@ -3,6 +3,12 @@ import Foundation
 /// Compares a one-stroke drawing with the shapes the user taught.
 /// Size and position never matter. Tilt matters a little, so "up" and "right" stay different.
 enum ShapeRecognizer {
+    struct Known {
+        var id: UUID
+        var samples: [[Pt]]
+        var oneWay = false
+    }
+
     struct Match: Equatable {
         var id: UUID
         var distance: Double
@@ -19,44 +25,64 @@ enum ShapeRecognizer {
     static let acceptDistance = 0.30
     static let clearMargin = 0.07
     static let closedGap = 0.24
+    /// How far an extra drawing may be from the ones a shape already has.
+    static let stretchDistance = 0.55
     private static let tilts = [-0.24, -0.12, 0, 0.12, 0.24]
 
-    static func recognize(_ stroke: [Pt], among shapes: [(id: UUID, samples: [[Pt]])]) -> Result {
-        let ranked = shapes
-            .map { Match(id: $0.id, distance: distance(stroke, toShape: $0.samples)) }
+    static func recognize(_ stroke: [Pt], among shapes: [Known]) -> Result { judge(rank(stroke, among: shapes)) }
+
+    /// Every shape with its distance, nearest first.
+    static func rank(_ stroke: [Pt], among shapes: [Known]) -> [Match] {
+        shapes
+            .map { Match(id: $0.id, distance: distance(stroke, toShape: $0.samples, eitherWay: !$0.oneWay)) }
             .sorted { $0.distance < $1.distance }
+    }
+
+    static func judge(_ ranked: [Match]) -> Result {
         guard let best = ranked.first, best.distance <= acceptDistance else { return .none }
         if ranked.count > 1, ranked[1].distance - best.distance < clearMargin { return .ambiguous }
         return .match(best)
     }
 
-    static func distance(_ stroke: [Pt], toShape samples: [[Pt]]) -> Double {
-        samples.map { distance(stroke, $0) }.min() ?? .infinity
+    static func distance(_ stroke: [Pt], toShape samples: [[Pt]], eitherWay: Bool = true) -> Double {
+        samples.map { distance(stroke, $0, eitherWay: eitherWay) }.min() ?? .infinity
     }
 
     /// How far apart two shapes are, as taught. Small means they would be confused.
-    static func separation(_ a: [[Pt]], _ b: [[Pt]]) -> Double {
-        a.map { distance($0, toShape: b) }.min() ?? .infinity
+    static func separation(_ a: [[Pt]], _ b: [[Pt]], eitherWay: Bool = true) -> Double {
+        a.map { distance($0, toShape: b, eitherWay: eitherWay) }.min() ?? .infinity
     }
 
-    static func tooClose(_ a: [[Pt]], _ b: [[Pt]]) -> Bool {
-        separation(a, b) < acceptDistance * 0.75
+    static func tooClose(_ a: [[Pt]], _ b: [[Pt]], eitherWay: Bool = true) -> Bool {
+        separation(a, b, eitherWay: eitherWay) < acceptDistance * 0.75
+    }
+
+    /// Two loops only stay apart by direction when both of them insist on theirs.
+    static func tooClose(_ a: Known, _ b: Known) -> Bool {
+        tooClose(a.samples, b.samples, eitherWay: !(a.oneWay && b.oneWay))
+    }
+
+    /// May this drawing join the others? The first three have to agree. After that a shape can stretch a bit,
+    /// because an extra drawing is there to teach it something new.
+    static func fits(_ stroke: [Pt], with samples: [[Pt]], eitherWay: Bool = true) -> Bool {
+        if samples.count < 3 { return consistent(samples + [stroke], eitherWay: eitherWay) }
+        return distance(stroke, toShape: samples, eitherWay: eitherWay) <= stretchDistance
     }
 
     /// Do the drawings of one lesson agree with each other?
-    static func consistent(_ samples: [[Pt]]) -> Bool {
+    static func consistent(_ samples: [[Pt]], eitherWay: Bool = true) -> Bool {
         for i in samples.indices {
             for j in samples.indices where j > i {
-                if distance(samples[i], samples[j]) > acceptDistance * 1.25 { return false }
+                if distance(samples[i], samples[j], eitherWay: eitherWay) > acceptDistance * 1.25 { return false }
             }
         }
         return true
     }
 
-    static func distance(_ a: [Pt], _ b: [Pt]) -> Double {
+    static func distance(_ a: [Pt], _ b: [Pt], eitherWay: Bool = true) -> Double {
         let a = trimOverlap(clean(a)), b = trimOverlap(clean(b))
         guard a.count > 1, b.count > 1 else { return .infinity }
-        if isClosed(a), isClosed(b) { return loopDistance(a, b) }
+        if isClosed(a), isClosed(b) { return loopDistance(a, b, eitherWay: eitherWay) }
         let p = normalize(resample(a, count: sampleCount, loop: false))
         let q = normalize(resample(b, count: sampleCount, loop: false))
         return tilts.map { mean(rotate(p, by: $0), q, shift: 0, reversed: false) }.min() ?? .infinity
@@ -64,14 +90,15 @@ enum ShapeRecognizer {
 
     // MARK: Pieces
 
-    private static func loopDistance(_ a: [Pt], _ b: [Pt]) -> Double {
+    private static func loopDistance(_ a: [Pt], _ b: [Pt], eitherWay: Bool) -> Double {
         let p = normalize(resample(a, count: sampleCount, loop: true))
         let q = normalize(resample(b, count: sampleCount, loop: true))
         var best = Double.infinity
         for tilt in tilts {
             let r = rotate(p, by: tilt)
             for shift in 0..<sampleCount {
-                best = min(best, mean(r, q, shift: shift, reversed: false), mean(r, q, shift: shift, reversed: true))
+                best = min(best, mean(r, q, shift: shift, reversed: false))
+                if eitherWay { best = min(best, mean(r, q, shift: shift, reversed: true)) }
             }
         }
         return best

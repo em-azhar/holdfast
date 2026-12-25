@@ -18,6 +18,6 @@ for p in $pids; do wait $p || bad=1; done
 for g in $groups; do
   log=build/test-${g//\//-}.log
   echo "== $g: $(grep -E 'Executed [0-9]+ test' $log | tail -1 | xargs)"
-  grep -E "error:|SHAPES|SCRIBBLES|RECOGNISE|TEMPLATES|CONTROL" $log | sort -u | cut -c1-300
+  grep -E "error:|SHAPES|SCRIBBLES|RECOGNISE|TEMPLATES|CONTROL|SETUPCPU" $log | sort -u | cut -c1-300
 done
 [ $bad -eq 0 ] && echo "ALL PASSED" || { echo "SOMETHING FAILED"; exit 1; }

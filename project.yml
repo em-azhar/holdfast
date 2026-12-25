@@ -9,8 +9,8 @@ configFiles:
 settings:
   base:
     SWIFT_VERSION: "5.0"
-    MARKETING_VERSION: "1.0"
-    CURRENT_PROJECT_VERSION: "1"
+    MARKETING_VERSION: "1.1"
+    CURRENT_PROJECT_VERSION: "2"
 targets:
   Holdfast:
     type: application
@@ -36,7 +36,7 @@ targets:
         LSUIElement: true
         LSMinimumSystemVersion: "14.0"
         LSApplicationCategoryType: public.app-category.utilities
-        NSAppleEventsUsageDescription: Holdfast moves the position in the song when you slide the track slider in Music or Spotify.
+        NSAppleEventsUsageDescription: Holdfast moves the place in the song or video when you slide the skip slider in Music, Spotify, TV or QuickTime Player.
         UTExportedTypeDeclarations:
           - UTTypeIdentifier: com.personal.holdfast.layout
             UTTypeDescription: Holdfast layout

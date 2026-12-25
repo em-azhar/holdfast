@@ -45,7 +45,7 @@ final class ShapeTests: XCTestCase {
         var right = 0, nothing = 0, wrong: [String] = []
         for _ in 0..<60 {
             for k in known {
-                switch ShapeRecognizer.recognize(hand.draw(k.base), among: known.map { ($0.id, $0.samples) }) {
+                switch ShapeRecognizer.recognize(hand.draw(k.base), among: known.map { .init(id: $0.id, samples: $0.samples) }) {
                 case .match(let m) where m.id == k.id: right += 1
                 case .match(let m): wrong.append("\(k.name) taken for \(known.first { $0.id == m.id }!.name)")
                 default: nothing += 1
@@ -60,7 +60,7 @@ final class ShapeTests: XCTestCase {
     func testLoopFromAnyStartEitherWay() {
         var hand = Hand()
         let id = UUID()
-        let shapes = [(id: id, samples: [Starter.loop(1)]), (id: UUID(), samples: [Starter.roof(1)])]
+        let shapes = [ShapeRecognizer.Known(id: id, samples: [Starter.loop(1)]), ShapeRecognizer.Known(id: UUID(), samples: [Starter.roof(1)])]
         for k in 0..<24 {
             let a0 = Double(k) / 24 * 2 * .pi, dir = k % 2 == 0 ? 1.0 : -1.0
             // Sometimes stops short, sometimes runs past the start.
@@ -76,7 +76,7 @@ final class ShapeTests: XCTestCase {
 
     func testScribblesDoNothing() {
         var g = SplitMix(seed: 3)
-        let shapes = Self.kinds.map { (id: UUID(), samples: [$0.1]) }
+        let shapes = Self.kinds.map { ShapeRecognizer.Known(id: UUID(), samples: [$0.1]) }
         var hits = 0
         for _ in 0..<300 {
             let corners = (0..<7).map { _ in Pt(x: .random(in: 15...110, using: &g), y: .random(in: 5...60, using: &g)) }
@@ -95,8 +95,70 @@ final class ShapeTests: XCTestCase {
     }
 
     func testTwinsRunNeither() {
-        let r = ShapeRecognizer.recognize(Starter.loop(1), among: [(UUID(), [Starter.loop(1)]), (UUID(), [Starter.loop(0.95)])])
+        let r = ShapeRecognizer.recognize(Starter.loop(1), among: [.init(id: UUID(), samples: [Starter.loop(1)]), .init(id: UUID(), samples: [Starter.loop(0.95)])])
         XCTAssertEqual(r, .ambiguous)
+    }
+
+    private func loop(_ dir: Double, from a0: Double = 1, sweep: Double = 1) -> [Pt] {
+        (0...40).map { i in
+            let a = a0 + dir * Double(i) / 40 * sweep * 2 * .pi
+            return Pt(x: 60 + 18 * cos(a), y: 35 + 18 * sin(a))
+        }
+    }
+
+    func testOneWayLoops() {
+        var hand = Hand()
+        let cw = UUID(), ccw = UUID()
+        let one = [ShapeRecognizer.Known(id: cw, samples: [loop(-1)], oneWay: true)]
+        let both = one + [ShapeRecognizer.Known(id: ccw, samples: [loop(1)], oneWay: true)]
+        for k in 0..<30 {
+            let start = Double(k) / 30 * 2 * .pi, sweep = [0.92, 1, 1.1][k % 3]
+            let right = hand.draw(loop(-1, from: start, sweep: sweep), wobble: 0.6), left = hand.draw(loop(1, from: start, sweep: sweep), wobble: 0.6)
+            XCTAssertEqual(ShapeRecognizer.recognize(left, among: one), .none, "the other way does nothing")
+            guard case .match(let a) = ShapeRecognizer.recognize(right, among: both),
+                  case .match(let b) = ShapeRecognizer.recognize(left, among: both) else { XCTFail("missed \(k)"); continue }
+            XCTAssertEqual(a.id, cw)
+            XCTAssertEqual(b.id, ccw)
+        }
+        XCTAssertFalse(ShapeRecognizer.tooClose(both[0], both[1]), "two directions are two shapes")
+        XCTAssertTrue(ShapeRecognizer.tooClose(both[0], .init(id: UUID(), samples: [loop(1)])), "unless one of them takes either way")
+    }
+
+    func testMoreDrawingsHelpAndStrangersStayOut() {
+        var hand = Hand()
+        let zed = Self.kinds[4].1
+        var samples: [[Pt]] = []
+        for _ in 0..<PadShape.maxSamples {
+            let s = hand.draw(zed)
+            XCTAssertTrue(ShapeRecognizer.fits(s, with: samples))
+            samples.append(s)
+        }
+        for other in Self.kinds where other.0 != "zed" { XCTAssertFalse(ShapeRecognizer.fits(other.1, with: Array(samples.prefix(3))), other.0) }
+        // A sloppy one that is missed at first is caught once it has been added.
+        let id = UUID(), few = Array(samples.prefix(3))
+        let narrow = stride(from: 1.0, to: 0.1, by: -0.05).map { w in zed.map { Pt(x: 60 + ($0.x - 60) * w, y: $0.y) } }
+        guard let odd = narrow.first(where: { ShapeRecognizer.distance($0, toShape: few) > ShapeRecognizer.acceptDistance + 0.03 }) else {
+            return XCTFail("no sloppy version found")
+        }
+        XCTAssertTrue(ShapeRecognizer.fits(odd, with: few), "it may join as an extra drawing")
+        XCTAssertEqual(ShapeRecognizer.recognize(odd, among: [.init(id: id, samples: few)]), .none)
+        guard case .match = ShapeRecognizer.recognize(hand.draw(odd, wobble: 0.5, tilt: 0.05), among: [.init(id: id, samples: few + [odd])]) else {
+            return XCTFail("still missed")
+        }
+    }
+
+    func testPracticeVerdicts() {
+        let loop = PadShape(name: "Loop", samples: [Starter.loop(1)], action: .builtIn(.copy))
+        let roof = PadShape(name: "Roof", samples: [Starter.roof(1)], action: .builtIn(.paste))
+        let twin = PadShape(name: "Twin", samples: [Starter.loop(0.9)], action: .builtIn(.cut))
+        XCTAssertEqual(PracticeSheet.judge(Starter.loop(1.1), among: [loop, roof]), .hit(loop.id))
+        XCTAssertEqual(PracticeSheet.judge([Pt(x: 1, y: 1), Pt(x: 4, y: 1)], among: [loop, roof]), .tooShort)
+        guard case .between(let a, let b) = PracticeSheet.judge(Starter.loop(1), among: [loop, roof, twin]) else { return XCTFail("not between") }
+        XCTAssertEqual(Set([a, b]), [loop.id, twin.id])
+        guard case .miss = PracticeSheet.judge(Self.pts((60, 15), (60, 58)), among: [loop, roof]) else { return XCTFail("not a miss") }
+        XCTAssertEqual(PracticeSheet.judge(Starter.loop(1), among: []), .miss(nearest: nil))
+        XCTAssertEqual(PracticeSheet.owner(of: Starter.loop(1), besides: roof.id, among: [loop, roof])?.id, loop.id)
+        XCTAssertNil(PracticeSheet.owner(of: Starter.loop(1), besides: loop.id, among: [loop, roof]))
     }
 
     func testStarterShapesAreFarApart() {
@@ -105,13 +167,13 @@ final class ShapeTests: XCTestCase {
     }
 
     func testOddInput() {
-        XCTAssertEqual(ShapeRecognizer.recognize([], among: [(UUID(), [Starter.loop(1)])]), .none)
-        XCTAssertEqual(ShapeRecognizer.recognize([Pt(x: 1, y: 1)], among: [(UUID(), [Starter.loop(1)])]), .none)
+        XCTAssertEqual(ShapeRecognizer.recognize([], among: [.init(id: UUID(), samples: [Starter.loop(1)])]), .none)
+        XCTAssertEqual(ShapeRecognizer.recognize([Pt(x: 1, y: 1)], among: [.init(id: UUID(), samples: [Starter.loop(1)])]), .none)
         XCTAssertEqual(ShapeRecognizer.recognize(Starter.loop(1), among: []), .none)
     }
 
     func testFastEnough() {
-        let shapes = (0..<4).flatMap { _ in Self.kinds.map { (id: UUID(), samples: [$0.1, $0.1, $0.1]) } }
+        let shapes = (0..<4).flatMap { _ in Self.kinds.map { ShapeRecognizer.Known(id: UUID(), samples: [$0.1, $0.1, $0.1]) } }
         let t = Date()
         _ = ShapeRecognizer.recognize(Starter.loop(1), among: shapes)
         let ms = Date().timeIntervalSince(t) * 1000

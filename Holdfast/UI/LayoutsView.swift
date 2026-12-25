@@ -21,6 +21,7 @@ struct LayoutsView: View {
     @State var part: PadPart? = .edge(.right)
     @State private var showTemplates = false
     @State private var teach: ShapeLesson?
+    @State private var practising = false
     @State private var problem: String?
 
     private var index: Int { store.layouts.firstIndex { $0.id == id } ?? 0 }
@@ -53,6 +54,9 @@ struct LayoutsView: View {
         }
         .sheet(item: $teach) { lesson in
             TeachSheet(pad: pad, store: store, layoutID: layout.wrappedValue.id, lesson: lesson)
+        }
+        .sheet(isPresented: $practising) {
+            PracticeSheet(pad: pad, store: store, layoutID: layout.wrappedValue.id)
         }
         .alert("That did not work", isPresented: Binding(get: { problem != nil }, set: { if !$0 { problem = nil } })) {
             Button("OK") { problem = nil }
@@ -128,7 +132,8 @@ struct LayoutsView: View {
                 ButtonInspector(layout: layout, id: bid) { part = $0.map { .button($0) } }
             } else { hint }
         case .middle:
-            ShapesInspector(layout: layout, shared: store.everywhere, teach: { teach = $0 })
+            ShapesInspector(layout: layout, shared: store.everywhere, canTry: !store.shapes(for: layout.wrappedValue).isEmpty,
+                            tryThem: { practising = true }, teach: { teach = $0 })
         case nil: hint
         }
     }
@@ -156,8 +161,19 @@ struct LayoutsView: View {
             layout.wrappedValue = c
             part = nil
         } else {
-            id = store.add(l)
-            part = nil
+            // Let the template sheet close first.
+            DispatchQueue.main.async {
+                if let old = store.layouts.first(where: { $0.bundleID != nil && $0.bundleID == l.bundleID }) {
+                    let a = NSAlert()
+                    a.messageText = "Replace the layout “\(old.name)”?"
+                    a.informativeText = "This app already has a layout. The template takes its place, with its buttons, sliders and shapes."
+                    a.addButton(withTitle: "Replace")
+                    a.addButton(withTitle: "Cancel")
+                    guard a.runModal() == .alertFirstButtonReturn else { return }
+                }
+                id = store.add(l)
+                part = nil
+            }
         }
     }
 
@@ -298,6 +314,8 @@ private struct ButtonInspector: View {
 private struct ShapesInspector: View {
     @Binding var layout: Layout
     var shared: Layout
+    var canTry: Bool
+    var tryThem: () -> Void
     var teach: (ShapeLesson) -> Void
 
     var body: some View {
@@ -305,6 +323,7 @@ private struct ShapesInspector: View {
             HStack {
                 Text("Shapes").font(.bench(13, .semibold)).foregroundStyle(Theme.text)
                 Spacer()
+                Button("Try them…") { tryThem() }.disabled(!canTry)
                 Button("Teach a shape…") { teach(ShapeLesson()) }.disabled(!layout.shapesOn)
             }
             if layout.shapes.isEmpty {
@@ -312,12 +331,22 @@ private struct ShapesInspector: View {
             }
             ForEach($layout.shapes) { $s in
                 HStack(alignment: .top, spacing: 12) {
-                    ShapeThumb(points: s.samples.first ?? []).frame(width: 44, height: 34)
-                    TextField("Name", text: $s.name).textFieldStyle(.roundedBorder).frame(width: 110)
+                    ShapeThumb(points: s.samples.first ?? [], arrow: s.oneWay).frame(width: 44, height: 34).opacity(s.on ? 1 : 0.35)
+                    VStack(alignment: .leading, spacing: 3) {
+                        TextField("Name", text: $s.name).textFieldStyle(.roundedBorder).frame(width: 110)
+                        Text(about(s)).font(.bench(11)).foregroundStyle(Theme.quiet)
+                    }
                     Spacer(minLength: 4)
-                    ActionPicker(action: $s.action)
+                    ActionPicker(action: $s.action).disabled(!s.on)
+                    Toggle("\(s.name) is on", isOn: $s.on).labelsHidden().toggleStyle(.switch).controlSize(.small).padding(.top, 3)
+                        .help(s.on ? "Switch this shape off without losing it" : "Switch this shape back on")
                     Menu {
-                        Button("Draw it again…") { teach(ShapeLesson(shape: s)) }
+                        Button("Change the drawings…") { teach(ShapeLesson(shape: s)) }
+                        if s.isClosed {
+                            Toggle("Only this way round", isOn: $s.oneWay)
+                                .disabled(!s.oneWay && !ShapeRecognizer.consistent(s.samples, eitherWay: false))
+                        }
+                        Divider()
                         Button("Remove", role: .destructive) { layout.shapes.removeAll { $0.id == s.id } }
                     } label: { Image(systemName: "ellipsis") }
                         .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().padding(.top, 4)
@@ -329,6 +358,10 @@ private struct ShapesInspector: View {
                     .toggleStyle(.checkbox).font(.bench(12))
             }
         }
+    }
+
+    private func about(_ s: PadShape) -> String {
+        "\(s.samples.count) drawing\(s.samples.count == 1 ? "" : "s")" + (s.oneWay ? ", one way" : "")
     }
 }
 

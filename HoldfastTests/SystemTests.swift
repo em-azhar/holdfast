@@ -69,17 +69,18 @@ final class SystemTests: XCTestCase {
 
     func testStepSlider() {
         var log: [Bool] = []
-        let s = StepSlider(step: 5, caption: { "\($0)" }) { log.append($0) }
+        let s = StepSlider(step: 5, caption: { n, _ in "\(n)" }) { log.append($0) }
         _ = s.begin()
         for _ in 0..<14 { _ = s.move(1) }
         XCTAssertEqual(log, [true, true])
-        for _ in 0..<5 { _ = s.move(-1) }
+        XCTAssertEqual(s.begin().reading, .steps(0, caption: "0"))
+        for _ in 0..<5 { if let f = s.move(-1), f.ticks > 0 { XCTAssertEqual(f.reading, .steps(1, caption: "1", going: -1)) } }
         XCTAssertEqual(log, [true, true, false], "turning round answers at once")
     }
 
     func testDesktopStepsAreSpacedOut() {
         var n = 0, clock = 0.0
-        let s = StepSlider(step: 5, minGap: 0.3, caption: { "\($0)" }) { _ in n += 1 }
+        let s = StepSlider(step: 5, minGap: 0.3, caption: { n, _ in "\(n)" }) { _ in n += 1 }
         s.now = { clock }
         _ = s.begin()
         for _ in 0..<50 { clock += 0.008; _ = s.move(1) }
@@ -122,8 +123,11 @@ final class SystemTests: XCTestCase {
 
     func testTemplates() {
         XCTAssertEqual(Set(Templates.all.map(\.id)).count, Templates.all.count)
-        let ids = Templates.forApps.flatMap(\.apps)
+        // Codex and ChatGPT are one app on the Mac, so those two may share it.
+        let ids = Templates.forApps.filter { $0.name != "Codex" }.flatMap(\.apps)
         XCTAssertEqual(Set(ids).count, ids.count)
+        XCTAssertEqual(Templates.forBundle("com.adobe.PremierePro.31")?.name, "Premiere Pro", "Adobe puts the year in the name")
+        XCTAssertNil(Templates.forBundle("com.adobe.PremiereRush"))
         for t in Templates.all { XCTAssertLessThanOrEqual(t.layout.buttons.count, Layout.maxButtons, t.name) }
         print("TEMPLATES \(Templates.all.count): \(Templates.forApps.count) for apps, \(Templates.general.count) general")
     }
@@ -158,6 +162,170 @@ final class SystemTests: XCTestCase {
 
     func testOldFileWithMissingSettings() throws {
         XCTAssertEqual(try JSONDecoder().decode(Settings.self, from: Data(#"{"enabled":false}"#.utf8)).enabled, false)
+    }
+
+    /// A file exactly as 1.0 wrote it has to come through whole.
+    func testFileFrom10() throws {
+        let url = temp(), s = Store(url: url)
+        s.settings.setupDone = true
+        s.layouts[0].name = "Mine"
+        s.layouts[0].bottom.on = false
+        var app = Templates.forBundle("com.apple.finder")!.layout
+        app.shapes = [PadShape(name: "Zed", samples: [Starter.roof(1), Starter.roof(0.9), Starter.roof(0.8)], action: .builtIn(.copy))]
+        app.bottom = SliderSlot(on: false, kind: .track)
+        s.add(app)
+        s.save()
+        func strip(_ x: Any) -> Any {
+            if let a = x as? [Any] { return a.map(strip) }
+            guard var d = x as? [String: Any] else { return x }
+            if d["samples"] != nil { d["on"] = nil; d["oneWay"] = nil }
+            d["checkUpdates"] = nil
+            if d["version"] != nil { d["version"] = 1 }
+            return d.mapValues(strip)
+        }
+        let old = strip(try JSONSerialization.jsonObject(with: Data(contentsOf: url)))
+        let text = try JSONSerialization.data(withJSONObject: old)
+        XCTAssertFalse(String(decoding: text, as: UTF8.self).contains("oneWay"))
+        try text.write(to: url)
+
+        let t = Store(url: url)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: url.deletingPathExtension().appendingPathExtension("unreadable.json").path))
+        XCTAssertEqual(t.layouts.map(\.name), ["Mine", app.name])
+        XCTAssertTrue(t.settings.setupDone)
+        XCTAssertTrue(t.settings.checkUpdates)
+        XCTAssertEqual(t.layouts[1].shapes.first?.samples.count, 3)
+        XCTAssertEqual(t.layouts[1].shapes.first?.on, true)
+        XCTAssertTrue(t.layouts[0].bottom.on, "the untouched bottom edge now skips")
+        XCTAssertFalse(t.layouts[1].bottom.on, "app layouts stay as they were")
+
+        // And once it is 1.1, switching the edge off sticks.
+        t.layouts[0].bottom.on = false
+        t.save()
+        XCTAssertFalse(Store(url: url).layouts[0].bottom.on)
+    }
+
+    func testShapesCanBeSwitchedOff() {
+        let s = Store(url: temp())
+        let first = s.layouts[0].shapes[0].id
+        s.layouts[0].shapes[0].on = false
+        XCTAssertFalse(s.shapes(for: s.everywhere).contains { $0.id == first })
+        XCTAssertEqual(s.shapes(for: s.everywhere).count, 2)
+        XCTAssertEqual(s.layouts[0].shapes.count, 3)
+        while s.addSample(Starter.loop(1), to: first) {}
+        XCTAssertEqual(s.layouts[0].shapes[0].samples.count, PadShape.maxSamples)
+        XCTAssertFalse(s.addSample(Starter.loop(1), to: UUID()))
+    }
+
+    // MARK: Skipping
+
+    func testSkipGoesToWhatIsInFront() {
+        let music: Set<String> = ["com.spotify.client", "com.apple.Music"]
+        func pick(_ f: String?, _ run: Set<String> = [], browser: Bool = false) -> SkipTarget { .pick(front: f, running: run, frontIsBrowser: browser) }
+        for id in ["com.colliderli.iina", "io.mpv", "tv.plex.desktop"] { XCTAssertEqual(pick(id, music), .arrows, id) }
+        XCTAssertEqual(pick("com.microsoft.edgemac", music, browser: true), .arrows)
+        XCTAssertEqual(pick("com.apple.TV", music), .player("TV"))
+        XCTAssertEqual(pick("com.apple.QuickTimePlayerX", music), .quickTime)
+        XCTAssertEqual(pick("com.apple.Music", music), .player("Music"))
+        XCTAssertEqual(pick("com.apple.finder", music), .player("Spotify"))
+        XCTAssertEqual(pick("com.apple.finder", ["com.apple.Music"]), .player("Music"))
+        XCTAssertEqual(pick("com.apple.finder"), .arrows)
+        XCTAssertEqual(pick(nil), .arrows)
+
+        let r = Recorder()
+        TrackSeeker(keys: r, target: pick("org.videolan.vlc", music)).seek(forward: true)
+        TrackSeeker(keys: r, target: .arrows).seek(forward: false)
+        XCTAssertEqual(r.log, ["⌥⌘→", "←"])
+
+        XCTAssertEqual(SkipTarget.player("TV").caption(total: -3, going: -1), "15 s back")
+        XCTAssertEqual(pick("org.videolan.vlc").caption(total: 2, going: 1), "20 s ahead")
+        XCTAssertEqual(SkipTarget.player("TV").caption(total: 0, going: -1), "Where you started")
+        XCTAssertEqual(SkipTarget.arrows.caption(total: 3, going: -1), "Back")
+        XCTAssertEqual(SkipTarget.arrows.caption(total: 0, going: 0), "Slide to skip")
+    }
+
+    func testSkipScriptsAreValid() async {
+        for t in [SkipTarget.player("Music"), .player("TV"), .quickTime] {
+            let out = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".scpt").path
+            // Compiling checks the wording against the app without running anything.
+            _ = await MacControl.output("/usr/bin/osacompile", ["-o", out, "-e", t.script(by: -15)!])
+            XCTAssertTrue(FileManager.default.fileExists(atPath: out), "\(t)")
+            try? FileManager.default.removeItem(atPath: out)
+        }
+    }
+
+    func testBrowserCheck() {
+        let web: [String: Any] = ["CFBundleURLTypes": [["CFBundleURLSchemes": ["http", "https"]]],
+                                  "CFBundleDocumentTypes": [["LSItemContentTypes": ["public.html"]]]]
+        XCTAssertTrue(BrowserCheck.isBrowser(info: web))
+        XCTAssertFalse(BrowserCheck.isBrowser(info: ["CFBundleURLTypes": [["CFBundleURLSchemes": ["https"]]]]), "opens links only")
+        XCTAssertFalse(BrowserCheck.isBrowser(info: ["CFBundleDocumentTypes": [["CFBundleTypeExtensions": ["html"]]]]), "an editor")
+        XCTAssertFalse(BrowserCheck.isBrowser(info: [:]))
+        // What is really on this Mac.
+        for (path, yes) in [("/Applications/Safari.app", true), ("/Applications/Google Chrome.app", true), ("/System/Applications/TextEdit.app", false),
+                            ("/System/Applications/Utilities/Terminal.app", false), ("/Applications/Visual Studio Code.app", false),
+                            ("/Applications/VLC.app", false), ("/Applications/ChatGPT.app", false)] {
+            guard let b = Bundle(path: path) else { continue }
+            print("CONTROL browser \(b.bundleIdentifier ?? "") \(BrowserCheck.isBrowser(info: b.infoDictionary ?? [:]))")
+            XCTAssertEqual(BrowserCheck.isBrowser(info: b.infoDictionary ?? [:]), yes, path)
+        }
+    }
+
+    func testAdobeZoomsWithBareKeys() {
+        XCTAssertEqual(ZoomKeys.combo(closer: true, front: "com.adobe.PremierePro.26").label, "=")
+        XCTAssertEqual(ZoomKeys.combo(closer: false, front: "com.adobe.AfterEffects").label, "-")
+        XCTAssertEqual(ZoomKeys.combo(closer: true, front: "com.apple.Safari").label, "⌘=")
+        XCTAssertEqual(ZoomKeys.combo(closer: true, front: nil).label, "⌘=")
+    }
+
+    // MARK: New versions
+
+    func testVersionNumbers() {
+        for (a, b, newer) in [("v1.1", "1.0", true), ("v1.10", "1.9", true), ("v2", "1.9.9", true), ("v1.1.1", "1.1", true),
+                              ("v1.1", "1.1", false), ("v1.1.0", "1.1", false), ("v1.0", "1.1", false), ("beta", "1.0", false),
+                              ("v1.2-beta", "1.1", false), ("", "1.0", false), ("v1..2", "1.0", false)] {
+            XCTAssertEqual(UpdateChecker.isNewer(a, than: b), newer, "\(a) against \(b)")
+        }
+        XCTAssertEqual(UpdateChecker.safePage("https://github.com/em-azhar/holdfast/releases/tag/v1.2").lastPathComponent, "v1.2")
+        for bad in ["https://evil.example/em-azhar/holdfast/", "http://github.com/em-azhar/holdfast/releases", "https://github.com/someone/else", "file:///etc/hosts"] {
+            XCTAssertEqual(UpdateChecker.safePage(bad), UpdateChecker.page, bad)
+        }
+    }
+
+    /// Asks the real GitHub. Only when wanted: TEST_RUNNER_HOLDFAST_LIVE=1 Tools/test.sh SystemTests/testRealUpdateCheck
+    func testRealUpdateCheck() async throws {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["HOLDFAST_LIVE"] == "1")
+        let name = "holdfast-test-" + UUID().uuidString, d = UserDefaults(suiteName: name)!
+        defer { d.removePersistentDomain(forName: name) }
+        let old = UpdateChecker(version: "0.9", defaults: d), new = UpdateChecker(version: "99.0", defaults: d)
+        await old.check(); await new.check()
+        print("CONTROL update for 0.9: \(old.state), for 99.0: \(new.state)")
+        guard case .newer = old.state else { return XCTFail() }
+        XCTAssertEqual(new.state, .current)
+    }
+
+    func testUpdateCheckOncePerDay() async {
+        let name = "holdfast-test-" + UUID().uuidString, d = UserDefaults(suiteName: name)!
+        defer { d.removePersistentDomain(forName: name) }
+        var asked = 0, answer: String? = #"{"tag_name":"v1.2","html_url":"https://github.com/em-azhar/holdfast/releases/tag/v1.2"}"#
+        let u = UpdateChecker(version: "1.1", defaults: d) {
+            asked += 1
+            guard let answer else { throw URLError(.notConnectedToInternet) }
+            return Data(answer.utf8)
+        }
+        let t = Date()
+        await u.checkIfDue(now: t)
+        guard case .newer("1.2", let page) = u.state else { return XCTFail("\(u.state)") }
+        XCTAssertEqual(page.lastPathComponent, "v1.2")
+        await u.checkIfDue(now: t.addingTimeInterval(3600))
+        XCTAssertEqual(asked, 1)
+        answer = nil
+        await u.checkIfDue(now: t.addingTimeInterval(90000))
+        XCTAssertEqual(asked, 2)
+        guard case .newer = u.state else { return XCTFail("being offline hid the new version") }
+        answer = #"{"tag_name":"v1.1"}"#
+        await u.checkIfDue(now: t.addingTimeInterval(90001))
+        XCTAssertEqual(asked, 3, "a failed try does not count as today's")
+        XCTAssertEqual(u.state, .current)
     }
 
     func testExportImport() throws {
@@ -197,6 +365,34 @@ final class SystemTests: XCTestCase {
         let d = TouchService.shared.devices
         print("CONTROL pads \(d.map { "\($0.size.width)x\($0.size.height)" }), tap \(d.first.map { Haptics.shared.actuate(3, device: $0.id) } ?? false)")
         XCTAssertTrue(TouchService.shared.available)
+    }
+
+    func testTeachingShowsInkOnTheBoardAndRunsNothing() {
+        let r = Recorder(), s = Store(url: temp())
+        s.settings.hud = .off
+        let pad = PadController(store: s, keys: r)
+        var got: [[Pt]] = []
+        pad.teaching = { got.append($0) }
+        pad.engine.map = ZoneMap(left: false, right: false, bottom: false, buttonWeights: [], shapes: true)
+        pad.engine.beginHold(touching: [], time: 0)
+        for (i, p) in Starter.loop(1).enumerated() { pad.engine.process([Contact(id: 1, at: p)], time: Double(i) * 0.01) }
+        XCTAssertGreaterThan(pad.ink.points.count, 10)
+        pad.engine.process([], time: 2)
+        XCTAssertEqual(got.count, 1)
+        XCTAssertEqual(pad.ink.points, [])
+        XCTAssertEqual(r.log, [])
+        XCTAssertEqual(pad.hud.live, .nothing)
+    }
+
+    func testRestingFingerDoesNotRedraw() {
+        let f = FingerFeed()
+        var n = 0
+        let c = f.objectWillChange.sink { n += 1 }
+        for i in 0..<50 { f.show([Contact(id: 1, at: Pt(x: 10 + (i % 2 == 0 ? 0.05 : 0), y: 10))]) }
+        XCTAssertEqual(n, 1)
+        f.show([Contact(id: 1, at: Pt(x: 12, y: 10))]); f.show([])
+        XCTAssertEqual(n, 3)
+        c.cancel()
     }
 
     func testSliderThatNeedsPermissionExplainsItself() {

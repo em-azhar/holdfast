@@ -27,7 +27,8 @@ enum PermissionScreen {
         case .override:
             return ["Click Open Settings below. In Privacy & Security, open \(name), near the bottom.",
                     "Click + and pick Holdfast. The Show Holdfast button shows you where it is.",
-                    "macOS suggests choosing single apps. Holdfast has to work in every app, so take the option that overrides the protections for all of them.",
+                    "Click the gray button, Override System Protections. The blue one, Choose Apps, only covers the apps you pick, and Holdfast has to work in all of them.",
+                    "Click OK next to each warning, then Allow, and enter your Mac password.",
                     "Come back here. This page notices by itself."]
         }
     }
@@ -88,7 +89,7 @@ struct SetupGuide: View {
         VStack(alignment: .leading, spacing: 20) {
             title("One key gives your trackpad a second job",
                   "Keep \(store.settings.hold.label) down and the pad has edges that slide, a row of buttons and room to draw. Release it and you have your normal trackpad.")
-            PadPicture(layout: store.everywhere, shapes: store.everywhere.shapes, size: pad.padSize, selected: nil, fingers: pad.fingers)
+            PadPicture(layout: store.everywhere, shapes: store.everywhere.shapes, size: pad.padSize, selected: nil, fingers: pad.feed)
                 .frame(maxWidth: 440).frame(maxWidth: .infinity)
             if pad.padFound {
                 Text("Touch your trackpad now. The dots are your fingers.").font(.bench(12)).foregroundStyle(Theme.quiet)
@@ -120,7 +121,7 @@ struct SetupGuide: View {
                     Button("Open Settings") { PermissionScreen.openSettings() }
                     Button("Show Holdfast") { NSWorkspace.shared.activateFileViewerSelecting([Bundle.main.bundleURL]) }
                 }
-                Text("macOS shows a strong warning here, and it is a fair one: an app with this permission could control the whole Mac. Holdfast only uses it while you hold the key, and it never goes online.")
+                Text("macOS shows a strong warning here, and it is a fair one: an app with this permission could control the whole Mac. Holdfast only uses it while you hold the key, and nothing you touch or type leaves your Mac.")
                     .font(.bench(12)).foregroundStyle(Theme.quiet).fixedSize(horizontal: false, vertical: true)
             }
         }
@@ -129,13 +130,16 @@ struct SetupGuide: View {
     private var tryIt: some View {
         VStack(alignment: .leading, spacing: 18) {
             title("Hold \(store.settings.hold.label) and try these", "Keep the key down and use one finger.")
-            PadPicture(layout: store.everywhere, shapes: store.everywhere.shapes, size: pad.padSize, selected: nil, fingers: pad.fingers)
+            PadPicture(layout: store.everywhere, shapes: store.everywhere.shapes, size: pad.padSize, selected: nil, fingers: pad.feed)
                 .frame(maxWidth: 360).frame(maxWidth: .infinity)
             VStack(alignment: .leading, spacing: 10) {
                 check(.slide, "Slide a finger up the right edge for the volume")
                 check(.draw, "Draw a loop in the middle for Mission Control")
                 check(.tap, "Tap the top middle to play or pause")
             }
+            Toggle(isOn: $store.settings.checkUpdates) {
+                Text("Tell me when there is a new version. Holdfast then asks GitHub once a day.").font(.bench(12)).foregroundStyle(Theme.text)
+            }.toggleStyle(.checkbox)
             Text("Everything can be changed in Settings, from the menu bar icon.").font(.bench(12)).foregroundStyle(Theme.quiet)
         }
     }

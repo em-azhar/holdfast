@@ -21,6 +21,7 @@ final class Store: ObservableObject {
         if let data = try? Data(contentsOf: url) {
             if let saved = try? JSONDecoder().decode(SavedState.self, from: data) {
                 state = saved
+                state.upgrade()
             } else {
                 // Never overwrite a file we could not read. Put it aside first.
                 let backup = url.deletingPathExtension().appendingPathExtension("unreadable.json")
@@ -56,8 +57,20 @@ final class Store: ObservableObject {
     /// The shapes that count while this layout is in use.
     func shapes(for layout: Layout) -> [PadShape] {
         guard layout.shapesOn else { return [] }
-        if layout.bundleID == nil || !layout.alsoSharedShapes || !everywhere.shapesOn { return layout.shapes }
-        return layout.shapes + everywhere.shapes
+        if layout.bundleID == nil || !layout.alsoSharedShapes || !everywhere.shapesOn { return layout.shapes.filter(\.on) }
+        return (layout.shapes + everywhere.shapes).filter(\.on)
+    }
+
+    /// Adds one more drawing to a shape, wherever it lives. False when it is full or gone.
+    @discardableResult
+    func addSample(_ stroke: [Pt], to shape: UUID) -> Bool {
+        for i in layouts.indices {
+            guard let j = layouts[i].shapes.firstIndex(where: { $0.id == shape }) else { continue }
+            guard layouts[i].shapes[j].samples.count < PadShape.maxSamples else { return false }
+            layouts[i].shapes[j].samples.append(stroke)
+            return true
+        }
+        return false
     }
 
     /// Adds the layout, or replaces the one the same app already has. Returns its id.

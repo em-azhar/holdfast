@@ -90,6 +90,8 @@ struct ShapeThumb: View {
     var points: [Pt]
     var color: Color = Theme.accent
     var width: CGFloat = 2.5
+    /// Shows which way round, for shapes that insist on it.
+    var arrow = false
 
     var body: some View {
         Canvas { ctx, size in
@@ -109,6 +111,20 @@ struct ShapeThumb: View {
             let dot = at(points[0])
             ctx.fill(Path(ellipseIn: CGRect(x: dot.x - width * 1.5, y: dot.y - width * 1.5, width: width * 3, height: width * 3)),
                      with: .color(color))
+            if arrow, points.count > 6 {
+                // A solid arrowhead sitting on the line, halfway along.
+                let i = points.count / 2, a = at(points[i - 1]), b = at(points[i + 1]), c = at(points[i])
+                let turn = atan2(b.y - a.y, b.x - a.x), long = max(width * 2.2, 5)
+                func corner(_ angle: Double, _ r: CGFloat) -> CGPoint {
+                    CGPoint(x: c.x + cos(turn + angle) * r, y: c.y + sin(turn + angle) * r)
+                }
+                var head = Path()
+                head.move(to: corner(0, long))
+                head.addLine(to: corner(2.2, long))
+                head.addLine(to: corner(-2.2, long))
+                head.closeSubpath()
+                ctx.fill(head, with: .color(color))
+            }
         }
         .accessibilityHidden(true)
     }

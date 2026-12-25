@@ -56,8 +56,9 @@ enum Templates {
     ]
 
     static let forApps: [Template] = [
-        Template("Safari", "Tabs, history and the address bar", apps: ["com.apple.Safari"], left: .tabs, right: .scroll, bottom: .zoom,
-                 [b(.back), b(.forward), b(.reload), b(.newTab), b(.closeTab), b(.reopenTab), k("Address", "l")]),
+        Template("Safari", "Tabs, tab overview and Reader", apps: ["com.apple.Safari"], left: .tabs, right: .scroll, bottom: .zoom,
+                 [b(.back), b(.forward), b(.reload), b(.newTab), b(.closeTab), b(.reopenTab),
+                  k("Overview", "\\", [.command, .shift]), k("Reader", "r", [.command, .shift])]),
         Template("Chrome", "Tabs, history and the address bar", apps: ["com.google.Chrome"], left: .tabs, right: .scroll, bottom: .zoom,
                  [b(.back), b(.forward), b(.reload), b(.newTab), b(.closeTab), b(.reopenTab), k("Address", "l")]),
         Template("Firefox", "Tabs and pages", apps: ["org.mozilla.firefox"], left: .tabs, right: .scroll, bottom: .zoom,
@@ -117,6 +118,10 @@ enum Templates {
                  [k("New", "n"), b(.copy), b(.paste), c("Send", KeyCode.returnKey)]),
         Template("ChatGPT", "New chat and send", apps: ["com.openai.chat", "com.openai.codex"], left: .scroll, right: .volume,
                  [k("New", "n"), b(.copy), b(.paste), c("Send", KeyCode.returnKey)]),
+        // Codex lives inside the ChatGPT app, so both templates are for the same one.
+        Template("Codex", "Chats, terminal and review", apps: ["com.openai.codex"], left: .tabs, right: .scroll,
+                 [k("New", "n"), k("Terminal", "`", .control), k("Panel", "j"), k("Review", "g", [.control, .shift]),
+                  k("Files", "p"), k("Waiting", "a", [.command, .option])]),
         Template("Slack", "Jump, threads and unread", apps: ["com.tinyspeck.slackmacgap"], left: .scroll, right: .volume,
                  [k("Jump", "k"), k("Unread", "a", [.command, .shift]), k("Threads", "t", [.command, .shift]), k("Back", "[")]),
         Template("Brave", "Tabs, history and the address bar", apps: ["com.brave.Browser"], left: .tabs, right: .scroll, bottom: .zoom,
@@ -147,10 +152,21 @@ enum Templates {
                  [k("Brush", "b", []), k("Eraser", "e", []), k("Move", "v", []), k("Layer", "n", [.command, .shift]), k("Deselect", "d")]),
         Template("Final Cut Pro", "Cut, play and zoom the timeline", apps: ["com.apple.FinalCut"], left: .undoRedo, right: .zoom,
                  [k("Back", "j", []), c("Play", KeyCode.space), k("Ahead", "l", []), k("Blade", "b"), k("Select", "a", []), k("Fit", "z", .shift)]),
+        Template("Premiere Pro", "Cut, mark and zoom the timeline",
+                 apps: ["com.adobe.PremierePro.26", "com.adobe.PremierePro.27", "com.adobe.PremierePro.25", "com.adobe.PremierePro.24",
+                        "com.adobe.PremierePro.23", "com.adobe.PremierePro"], left: .undoRedo, right: .zoom,
+                 [c("Play", KeyCode.space), k("Cut", "k"), k("Marker", "m", []), k("Pick", "v", []), k("Razor", "c", []), k("Save", "s")]),
+        Template("After Effects", "Layers, keyframes and time", apps: ["com.adobe.AfterEffects"], left: .undoRedo, right: .zoom,
+                 [c("Play", KeyCode.space), k("Keys", "u", []), k("Split", "d", [.command, .shift]), k("Copy it", "d"),
+                  k("Pick", "v", []), k("Start", "b", []), k("End", "n", [])]),
         Template("Logic Pro", "Transport and mixer", apps: ["com.apple.logic10"], left: .undoRedo, right: .volume,
                  [c("Play", KeyCode.space), k("Record", "r", []), k("Loop", "c", []), k("Mixer", "x", []), k("Metronome", "k", [])]),
     ]
 
     static var all: [Template] { general + forApps }
-    static func forBundle(_ id: String) -> Template? { forApps.first { $0.apps.contains(id) } }
+    static func forBundle(_ id: String) -> Template? {
+        if let t = forApps.first(where: { $0.apps.contains(id) }) { return t }
+        // Adobe puts the version in the name, so next year's Premiere is still Premiere.
+        return id.hasPrefix("com.adobe.PremierePro.") ? forApps.first { $0.name == "Premiere Pro" } : nil
+    }
 }
