@@ -9,7 +9,7 @@
 | **Tap the top row** | **Draw in the middle** |
 | ![The play button lit up in the top row](docs/tap.png) | ![A loop drawn in the middle opens Mission Control](docs/draw.png) |
 
-**Contents:** [Install](#install) · [Use it](#use-it) · [Make it yours](#make-it-yours) · [Shapes](#shapes) · [Skipping](#skipping-in-songs-and-videos) · [Templates](#templates) · [Permission and privacy](#the-permission-and-your-privacy) · [Updating](#updating) · [If something is off](#if-something-is-off) · [Uninstall](#uninstall) · [Build it](#build-it-yourself) · [How it works](#how-it-works)
+**Contents:** [Install](#install) · [Use it](#use-it) · [Make it yours](#make-it-yours) · [Shapes](#shapes) · [Skipping](#skipping-in-songs-and-videos) · [Templates](#templates) · [Permission and privacy](#the-permission-and-your-privacy) · [Updating](#updating) · [If something is off](#if-something-is-off) · [Uninstall](#uninstall) · [Build it](#build-it-yourself) · [How it works](#how-it-works) · [License](#license)
 
 ## Install
 
@@ -236,3 +236,7 @@ Holdfast is written in Swift with SwiftUI and AppKit, and uses no outside librar
 | `Holdfast/System` | Trackpad input, hold key, volume, brightness, haptics, key presses, update check |
 | `Holdfast/UI` | On-screen pad, settings, practice screen and setup guide |
 | `HoldfastTests` | Tests |
+
+## License
+
+[0BSD](LICENSE). Use it, change it, share it or sell it. You do not have to credit anyone or ask first. It comes without any warranty.
